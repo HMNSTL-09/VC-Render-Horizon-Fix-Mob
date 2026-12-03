@@ -1,23 +1,20 @@
-// Render Horizon Fix (Android / AML port of luk234's eASIer "III Style Render Horizon Gradient")
-// Target: GTA Vice City Android (libGTAVC.so, ARM32)
-//
-// What it does:
-//   Replaces CClouds::RenderHorizon so the haze below the horizon uses the
-//   sky-bottom colour (III style) instead of the dark ambient-based colour.
-//   Optional: [Settings] Colour = R G B  overrides the haze colour.
+// Horizon Patch - Android / AML port
+// Original PC plugin (HorizonPatch.asi): luk234 (memory addresses), Bryxanov1337 (plugin assembly)
+// PC patch = 3 operand re-pointings inside CClouds::RenderHorizon (VC 1.0: 0x53F452, 0x53F458, 0x53F45D)
+// Android port: hooks CClouds::RenderHorizon in libGTAVC.so (ARM32) and draws the horizon haze
+// with the sky-bottom colour (III style) instead of the dark ambient-based colour.
 
 #include <mod/amlmod.h>
 #include <mod/logger.h>
-#include <mod/config.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdarg.h>
 
-MYMODCFG(net.gtavc.renderhorizonfix, Render Horizon Fix, 1.0.0, luk234)
+MYMOD(net.gtavc.horizonpatch, Horizon Patch, 1.0.0, luk234 and Bryxanov1337)
 
 struct CRGBA { uint8_t r, g, b, a; };
 
-// ---- game symbols (all exported by libGTAVC.so) ----
 typedef void (*DrawAnyRect_t)(float, float, float, float, float, float, float, float,
                               const CRGBA&, const CRGBA&, const CRGBA&, const CRGBA&);
 
@@ -30,66 +27,42 @@ static CRGBA*  ms_colourBkGrd  = nullptr;
 static int*    RsGlobal   = nullptr;   // [3] = width, [4] = height
 static void*   TheCamera  = nullptr;   // +24 = forward.z
 
-// ---- config ----
-static bool    g_bCustom = false;
-static uint8_t g_Col[3]  = { 255, 255, 255 };
-
-static int HexVal(char c)
+// tiny status file (AML configs folder) to see what happened without logcat
+static void Status(const char* fmt, ...)
 {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
+    const char* base = aml->GetConfigPath();
+    if (!base) return;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/HorizonPatch_status.txt", base);
+    FILE* f = fopen(path, "a");
+    if (!f) return;
+    va_list ap; va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
 }
 
-// Accepts: "255 128 0"  "255,128,0"  "#FF8000"  "0xFF8000"  ("auto"/empty -> false)
-static bool ParseColour(const char* s, uint8_t out[3])
-{
-    while (*s == ' ' || *s == '\t') ++s;
-    if (*s == '#' || (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')))
-    {
-        s += (*s == '#') ? 1 : 2;
-        int v[6];
-        for (int i = 0; i < 6; ++i)
-        {
-            v[i] = HexVal(s[i]);
-            if (v[i] < 0) return false;
-        }
-        out[0] = (uint8_t)(v[0] * 16 + v[1]);
-        out[1] = (uint8_t)(v[2] * 16 + v[3]);
-        out[2] = (uint8_t)(v[4] * 16 + v[5]);
-        return true;
-    }
-    int n = 0, val[3] = { 0, 0, 0 };
-    while (*s && n < 3)
-    {
-        if (*s >= '0' && *s <= '9')
-        {
-            int x = 0;
-            while (*s >= '0' && *s <= '9') { x = x * 10 + (*s - '0'); if (x > 9999) x = 9999; ++s; }
-            val[n++] = x > 255 ? 255 : x;
-        }
-        else ++s;
-    }
-    if (n != 3) return false;
-    for (int i = 0; i < 3; ++i) out[i] = (uint8_t)val[i];
-    return true;
-}
-
-// ---- replacement for CClouds::RenderHorizon ----
 static void RenderHorizon_Hook()
 {
+    static bool s_first = true;
+    if (s_first)
+    {
+        s_first = false;
+        Status("hook CALLED: z=%f tilt=%f W=%d H=%d camFwdZ=%f bottom=%d,%d,%d",
+               *ms_horizonZ, *ms_HorizonTilt, RsGlobal[3], RsGlobal[4],
+               *(float*)((char*)TheCamera + 24),
+               ms_colourBottom->r, ms_colourBottom->g, ms_colourBottom->b);
+    }
+
     // Same early-out as the original: camera looking almost straight down.
     if (*(float*)((char*)TheCamera + 24) < -0.9f) return;
 
     ms_colourTop->a    = 80;
     ms_colourBottom->a = 230;
 
-    CRGBA base;
-    if (g_bCustom) { base.r = g_Col[0]; base.g = g_Col[1]; base.b = g_Col[2]; }
-    else           { base.r = ms_colourBottom->r; base.g = ms_colourBottom->g; base.b = ms_colourBottom->b; }
-    base.a = 255;
-    CRGBA mid = base; mid.a = 230;
+    CRGBA base = { ms_colourBottom->r, ms_colourBottom->g, ms_colourBottom->b, 255 };
+    CRGBA mid  = base; mid.a = 230;
     *ms_colourBkGrd = base;
 
     const float z = *ms_horizonZ;
@@ -118,17 +91,11 @@ static void RenderHorizon_Hook()
 
 extern "C" void OnModLoad()
 {
-    logger->SetTag("RenderHorizonFix");
-
-    ConfigEntry* eCol = cfg->Bind("Colour", "auto", "Settings");
-    char buf[64] = { 0 };
-    eCol->GetString(buf, sizeof(buf));
-    g_bCustom = ParseColour(buf, g_Col);
-    cfg->Save();
-    if (g_bCustom) logger->Info("Custom haze colour: %d %d %d", g_Col[0], g_Col[1], g_Col[2]);
-    else           logger->Info("Haze colour: auto (sky bottom colour)");
+    logger->SetTag("HorizonPatch");
+    Status("---- OnModLoad reached ----");
 
     void* hGame = aml->GetLibHandle("libGTAVC.so");
+    Status("libGTAVC handle=%p", hGame);
     if (!hGame) { logger->Error("libGTAVC.so not found"); return; }
 
     DrawAnyRect     = (DrawAnyRect_t)aml->GetSym(hGame, "_ZN9CSprite2d11DrawAnyRectEffffffffRK5CRGBAS2_S2_S2_");
@@ -141,6 +108,9 @@ extern "C" void OnModLoad()
     TheCamera       = (void*) aml->GetSym(hGame, "TheCamera");
     void* target    = (void*) aml->GetSym(hGame, "_ZN7CClouds13RenderHorizonEv");
 
+    Status("syms: draw=%p z=%p tilt=%p top=%p bottom=%p bk=%p rs=%p cam=%p target=%p",
+           (void*)DrawAnyRect, (void*)ms_horizonZ, (void*)ms_HorizonTilt, (void*)ms_colourTop,
+           (void*)ms_colourBottom, (void*)ms_colourBkGrd, (void*)RsGlobal, TheCamera, target);
     if (!DrawAnyRect || !ms_horizonZ || !ms_HorizonTilt || !ms_colourTop || !ms_colourBottom ||
         !ms_colourBkGrd || !RsGlobal || !TheCamera || !target)
     {
@@ -150,5 +120,6 @@ extern "C" void OnModLoad()
 
     static void* s_orig = nullptr;
     aml->Hook(target, (void*)RenderHorizon_Hook, &s_orig);
+    Status("hook installed");
     logger->Info("CClouds::RenderHorizon hooked");
 }

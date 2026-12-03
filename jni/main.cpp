@@ -138,8 +138,8 @@ extern "C" void OnModLoad()
     ms_colourBottom = (CRGBA*)aml->GetSym(hGame, "_ZN7CClouds15ms_colourBottomE");
     ms_colourBkGrd  = (CRGBA*)aml->GetSym(hGame, "_ZN7CClouds14ms_colourBkGrdE");
     RsGlobal        = (int*)  aml->GetSym(hGame, "RsGlobal");
-    TheCamera       =         aml->GetSym(hGame, "TheCamera");
-    void* target    =         aml->GetSym(hGame, "_ZN7CClouds13RenderHorizonEv");
+    TheCamera       = (void*) aml->GetSym(hGame, "TheCamera");
+    void* target    = (void*) aml->GetSym(hGame, "_ZN7CClouds13RenderHorizonEv");
 
     if (!DrawAnyRect || !ms_horizonZ || !ms_HorizonTilt || !ms_colourTop || !ms_colourBottom ||
         !ms_colourBkGrd || !RsGlobal || !TheCamera || !target)

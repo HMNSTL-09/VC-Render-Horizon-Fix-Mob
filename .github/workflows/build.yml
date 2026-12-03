@@ -1,0 +1,55 @@
+name: Build RenderHorizonFix
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+          add-to-path: false
+
+      - name: Get AML headers
+        run: |
+          git clone --depth 1 https://github.com/RusJJ/AndroidModLoader.git AndroidModLoader
+          AMLH=$(find AndroidModLoader -name amlmod.h | head -n 1)
+          test -n "$AMLH" || { echo "amlmod.h not found"; exit 1; }
+          mkdir -p jni/mod
+          cp -r "$(dirname "$AMLH")"/. jni/mod/
+          ls jni/mod
+
+      - name: Build
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          "$NDK/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk -j$(nproc)
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp libs/armeabi-v7a/libRenderHorizonFix.so dist/
+          cp RenderHorizonFix.ini README.md dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RenderHorizonFix
+          path: dist/
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/libRenderHorizonFix.so
+            dist/RenderHorizonFix.ini
